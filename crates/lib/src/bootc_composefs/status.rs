@@ -38,7 +38,6 @@ use crate::{
 
 use std::str::FromStr;
 
-use bootc_utils::try_deserialize_timestamp;
 use cap_std_ext::{cap_std::fs::Dir, dirext::CapStdExtDirExt};
 use ostree_container::OstreeImageReference;
 use ostree_ext::container::{self as ostree_container};
@@ -633,9 +632,7 @@ fn image_version_and_created(
         .and_then(|a| a.get(oci_spec::image::ANNOTATION_VERSION).cloned())
         .or_else(|| ostree_container::version_for_config(config).map(ToOwned::to_owned));
 
-    let created_at = config.created().clone();
-    let timestamp = created_at.and_then(|x| try_deserialize_timestamp(&x));
-    (version, timestamp)
+    (version, crate::status::created_of_config(config))
 }
 
 /// Image metadata for a composefs deployment, from its origin file and the
@@ -1574,7 +1571,8 @@ mod tests {
             assert_eq!(version.as_deref(), case.expect_version, "{}", case.desc);
             assert_eq!(
                 timestamp,
-                case.expect_timestamp.and_then(try_deserialize_timestamp),
+                case.expect_timestamp
+                    .and_then(bootc_utils::try_deserialize_timestamp),
                 "{}",
                 case.desc
             );

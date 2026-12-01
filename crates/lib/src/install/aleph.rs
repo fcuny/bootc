@@ -33,7 +33,7 @@ pub(crate) struct InstallAleph {
     /// The version number
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<String>,
-    /// The timestamp
+    /// When the image was created, from the `created` field of its config
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) timestamp: Option<chrono::DateTime<chrono::Utc>>,
     /// The `uname -r` of the kernel doing the installation
@@ -59,12 +59,7 @@ impl InstallAleph {
     ) -> Result<Self> {
         let uname = rustix::system::uname();
         let oci_labels = crate::status::labels_of_config(config);
-        let timestamp = oci_labels
-            .and_then(|l| {
-                l.get(oci_spec::image::ANNOTATION_CREATED)
-                    .map(|s| s.as_str())
-            })
-            .and_then(bootc_utils::try_deserialize_timestamp);
+        let timestamp = crate::status::created_of_config(config);
         let labels: BTreeMap<String, String> = oci_labels
             .map(|l| l.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
@@ -116,6 +111,8 @@ mod tests {
             name: &'static str,
             /// `None` builds an image config with no `config` section at all.
             labels: Option<&'static [(&'static str, &'static str)]>,
+            /// The config's `created` field.
+            created: Option<&'static str>,
             src_image: &'static str,
             image: Option<&'static str>,
             version: Option<&'static str>,
@@ -128,8 +125,10 @@ mod tests {
                 labels: Some(&[
                     ("containers.bootc", "1"),
                     (oci_spec::image::ANNOTATION_VERSION, "44.20261130.0"),
-                    (oci_spec::image::ANNOTATION_CREATED, "2026-11-30T12:00:00Z"),
+                    // A label with this key is not the creation time.
+                    (oci_spec::image::ANNOTATION_CREATED, "1999-01-01T00:00:00Z"),
                 ]),
+                created: Some("2026-11-30T12:00:00Z"),
                 src_image: SOURCE,
                 image: Some(SOURCE),
                 version: Some("44.20261130.0"),
@@ -148,6 +147,7 @@ mod tests {
             Case {
                 name: "no config omits optional fields",
                 labels: None,
+                created: None,
                 src_image: SOURCE,
                 image: Some(SOURCE),
                 version: None,
@@ -157,6 +157,7 @@ mod tests {
             Case {
                 name: "temporary source is dropped",
                 labels: Some(&[]),
+                created: None,
                 src_image: "/tmp/osbuild-store/image",
                 image: None,
                 version: None,
@@ -165,19 +166,13 @@ mod tests {
             },
             Case {
                 name: "invalid timestamp is ignored",
-                labels: Some(&[(oci_spec::image::ANNOTATION_CREATED, "yesterday")]),
+                labels: None,
+                created: Some("yesterday"),
                 src_image: SOURCE,
                 image: Some(SOURCE),
                 version: None,
                 timestamp: None,
-                keys: &[
-                    "digest",
-                    "image",
-                    "kernel",
-                    "labels",
-                    "selinux",
-                    "target-image",
-                ],
+                keys: &["digest", "image", "kernel", "selinux", "target-image"],
             },
         ];
         for case in cases {
@@ -188,6 +183,9 @@ mod tests {
                     .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                     .collect();
                 config = config.config(ConfigBuilder::default().labels(labels).build().unwrap());
+            }
+            if let Some(created) = case.created {
+                config = config.created(created);
             }
             let config = config.build().unwrap();
 

@@ -193,21 +193,26 @@ pub(crate) fn labels_of_config(
     config.config().as_ref().and_then(|c| c.labels().as_ref())
 }
 
+/// Return the image's creation time from the `created` field of its config.
+///
+/// `org.opencontainers.image.created` is a manifest annotation key, so it is
+/// not looked up in the config labels.  An unparseable value yields `None`.
+pub(crate) fn created_of_config(
+    config: &oci_spec::image::ImageConfiguration,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    config
+        .created()
+        .as_deref()
+        .and_then(bootc_utils::try_deserialize_timestamp)
+}
+
 /// Convert between a subset of ostree-ext metadata and the exposed spec API.
 fn create_imagestatus(
     image: ImageReference,
     manifest_digest: &Digest,
     config: &ImageConfiguration,
 ) -> ImageStatus {
-    let labels = labels_of_config(config);
-    let timestamp = labels
-        .and_then(|l| {
-            l.get(oci_spec::image::ANNOTATION_CREATED)
-                .map(|s| s.as_str())
-        })
-        .or_else(|| config.created().as_deref())
-        .and_then(bootc_utils::try_deserialize_timestamp);
-
+    let timestamp = created_of_config(config);
     let version = ostree_container::version_for_config(config).map(ToOwned::to_owned);
     let architecture = config.architecture().to_string();
     ImageStatus {
@@ -1025,6 +1030,66 @@ pub(crate) fn container_inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_created_of_config() {
+        use std::collections::HashMap;
+
+        use oci_spec::image::{ConfigBuilder, ImageConfigurationBuilder};
+
+        struct Case {
+            name: &'static str,
+            label: Option<&'static str>,
+            created: Option<&'static str>,
+            expected: Option<&'static str>,
+        }
+        let cases = [
+            Case {
+                name: "config created",
+                label: None,
+                created: Some("2026-11-30T12:00:00Z"),
+                expected: Some("2026-11-30T12:00:00Z"),
+            },
+            Case {
+                name: "label is not the creation time",
+                label: Some("1999-01-01T00:00:00Z"),
+                created: Some("2026-11-30T12:00:00Z"),
+                expected: Some("2026-11-30T12:00:00Z"),
+            },
+            Case {
+                name: "label alone is ignored",
+                label: Some("1999-01-01T00:00:00Z"),
+                created: None,
+                expected: None,
+            },
+            Case {
+                name: "invalid config created",
+                label: None,
+                created: Some("yesterday"),
+                expected: None,
+            },
+        ];
+        for case in cases {
+            let mut config = ImageConfigurationBuilder::default();
+            if let Some(label) = case.label {
+                let labels = HashMap::from([(
+                    oci_spec::image::ANNOTATION_CREATED.to_owned(),
+                    label.to_owned(),
+                )]);
+                config = config.config(ConfigBuilder::default().labels(labels).build().unwrap());
+            }
+            if let Some(created) = case.created {
+                config = config.created(created);
+            }
+            let config = config.build().unwrap();
+            assert_eq!(
+                created_of_config(&config),
+                case.expected.map(|t| t.parse().unwrap()),
+                "{}",
+                case.name
+            );
+        }
+    }
 
     #[test]
     fn test_format_timestamp() {
