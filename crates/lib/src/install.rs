@@ -2367,6 +2367,30 @@ async fn install_to_filesystem_impl(
         )
         .await?;
 
+        // Write the aleph data from the image as pulled, so the digest and
+        // config always describe the same image. Like the ostree path, a
+        // source running in a container is recorded by its digested pullspec;
+        // here the digest is the pulled manifest's, so it matches `digest`.
+        let digest = &pull_result.manifest_digest;
+        let pulled = composefs_ctl::composefs_oci::OciImage::open(&repo, digest, None)
+            .with_context(|| format!("Opening OCI image for manifest {digest}"))?;
+        let config = pulled
+            .config()
+            .ok_or_else(|| anyhow::anyhow!("OCI image {digest} has no config"))?;
+        let src_image = if state.source.in_host_mountns {
+            crate::utils::digested_pullspec(&state.source.imageref.name, &digest.to_string())
+        } else {
+            state.source.imageref.name.clone()
+        };
+        InstallAleph::new(
+            &src_image,
+            &state.target_imgref.imgref.name,
+            digest,
+            config,
+            &state.selinux_state,
+        )?
+        .write_to(&rootfs.physical_root)?;
+
         // Label composefs objects as /usr so they get usr_t rather than
         // default_t (which has no policy match).
         if let Some(policy) = state.load_policy()? {
