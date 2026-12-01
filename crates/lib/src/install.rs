@@ -1399,9 +1399,10 @@ async fn install_container(
     }
 
     let aleph = InstallAleph::new(
-        &src_imageref,
-        &state.target_imgref,
-        &imgstate,
+        &src_imageref.imgref.name,
+        &state.target_imgref.imgref.name,
+        &imgstate.manifest_digest,
+        &imgstate.configuration,
         &state.selinux_state,
     )?;
     Ok((deployment, aleph))
