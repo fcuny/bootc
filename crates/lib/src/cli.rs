@@ -6,7 +6,6 @@ use std::ffi::{CString, OsStr, OsString};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom};
 use std::os::fd::AsFd;
-use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -2144,23 +2143,41 @@ async fn edit(opts: EditOpts) -> Result<()> {
     }
 }
 
-/// Implementation of `bootc usroverlay`
-async fn usroverlay(access_mode: FilesystemOverlayAccessMode) -> Result<()> {
+/// Implementation of `bootc usroverlay` for the ostree backend.
+///
+/// This isn't async because it must stay on one thread: libostree moves only
+/// the calling thread to a new mount namespace before it remounts `/sysroot`.
+#[context("Adding an overlay on /usr")]
+fn usroverlay(access_mode: FilesystemOverlayAccessMode) -> Result<()> {
     let status = get_usr_overlay_status()?;
     if status.is_some() {
         println!("An overlayfs is already mounted on /usr");
         return Ok(());
     }
 
-    // This is just a pass-through today.  At some point we may make this a libostree API
-    // or even oxidize it.
-    let args = match access_mode {
-        // In this context, "--transient" means "read-only overlay"
-        FilesystemOverlayAccessMode::ReadOnly => ["admin", "unlock", "--transient"].as_slice(),
-
-        FilesystemOverlayAccessMode::ReadWrite => ["admin", "unlock"].as_slice(),
+    let unlocked_state = match access_mode {
+        // In this context, "transient" means "read-only overlay"
+        FilesystemOverlayAccessMode::ReadOnly => ostree::DeploymentUnlockedState::Transient,
+        FilesystemOverlayAccessMode::ReadWrite => ostree::DeploymentUnlockedState::Development,
     };
-    Err(Command::new("ostree").args(args).exec().into())
+
+    // Don't use get_storage() here: mounts made in its namespace don't
+    // propagate to the host, so the overlay would disappear when we exit.
+    let cancellable = gio::Cancellable::NONE;
+    let sysroot = ostree::Sysroot::new_default();
+    sysroot.initialize_with_mount_namespace(cancellable)?;
+    if !sysroot.try_lock()? {
+        println!("Waiting for sysroot lock...");
+        sysroot.lock()?;
+    }
+    sysroot.load(cancellable)?;
+    let booted = sysroot.require_booted_deployment()?;
+    sysroot.deployment_unlock(&booted, unlocked_state, cancellable)?;
+
+    println!("A {access_mode} overlayfs is now mounted on /usr");
+    println!("All changes there will be discarded on reboot.");
+
+    Ok(())
 }
 
 /// Join the host IPC namespace if we're in an isolated one and have
@@ -2419,7 +2436,7 @@ async fn run_from_opt(opt: Opt) -> Result<CliExitStatus> {
                 FilesystemOverlayAccessMode::ReadWrite
             };
             match env {
-                Environment::OstreeBooted => usroverlay(access_mode).await,
+                Environment::OstreeBooted => usroverlay(access_mode),
                 Environment::ComposefsBooted(_) => composefs_usr_overlay(access_mode),
                 _ => anyhow::bail!("usroverlay only applies on booted hosts"),
             }
