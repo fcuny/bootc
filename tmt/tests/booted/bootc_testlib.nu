@@ -28,9 +28,15 @@ export def have_hostexports [] {
 # the image this VM was installed from, with the original layer digests, so
 # switching to a derived image only imports the new layers. Use it when its
 # digest matches the booted one, and fall back to copy-to-storage otherwise.
+#
+# UKI systems also fall back: building a UKI for the derived image runs
+# `bootc container ukify` over its rootfs, and reading xattrs from layers on
+# the host storage mount fails with EOPNOTSUPP.
 export def ensure_base_image [] {
-    if (have_hostexports) {
-        let booted = (bootc status --json | from json).status.booted.image.imageDigest
+    let booted_st = (bootc status --json | from json).status.booted
+    let is_uki = ($booted_st.composefs?.bootType? | default "" | str downcase) == "uki"
+    if (have_hostexports) and not $is_uki {
+        let booted = $booted_st.image.imageDigest
         let r = do { podman image inspect localhost/bootc --format "{{.Digest}}" } | complete
         let host = $r.stdout | str trim
         if $r.exit_code == 0 and $host == $booted {
