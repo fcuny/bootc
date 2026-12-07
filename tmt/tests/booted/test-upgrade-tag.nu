@@ -1,4 +1,6 @@
 # number: 39
+# extra:
+#   try_bind_storage: true
 # tmt:
 #   summary: Test bootc upgrade --tag functionality with containers-storage
 #   duration: 30m
@@ -9,6 +11,7 @@
 # Test using containers-storage transport to avoid registry dependency
 use std assert
 use tap.nu
+use bootc_testlib.nu
 
 # This code runs on *each* boot
 bootc status
@@ -22,8 +25,8 @@ def initial_build [] {
     let td = mktemp -d
     cd $td
 
-    # Copy bootc image to local storage
-    bootc image copy-to-storage
+    # Make the booted image available as localhost/bootc
+    bootc_testlib ensure_base_image
 
     # Build v1 image
     let dockerfile = $"FROM localhost/bootc as base

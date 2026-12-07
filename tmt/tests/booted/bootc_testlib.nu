@@ -17,6 +17,31 @@ export def have_hostexports [] {
     $env.BCVK_EXPORT? == "1"
 }
 
+# Make the booted image available as `localhost/bootc` for derived builds.
+#
+# `bootc image copy-to-storage` regenerates every layer from the booted
+# deployment, and ostree does not keep file mtimes, so the copy gets new
+# layer digests. A later `bootc switch` to an image derived from that copy
+# then has to import the whole OS again.
+#
+# With host storage (`--bind-storage-ro`), the host's `localhost/bootc` is
+# the image this VM was installed from, with the original layer digests, so
+# switching to a derived image only imports the new layers. Use it when its
+# digest matches the booted one, and fall back to copy-to-storage otherwise.
+export def ensure_base_image [] {
+    if (have_hostexports) {
+        let booted = (bootc status --json | from json).status.booted.image.imageDigest
+        let r = do { podman image inspect localhost/bootc --format "{{.Digest}}" } | complete
+        let host = $r.stdout | str trim
+        if $r.exit_code == 0 and $host == $booted {
+            print $"Using localhost/bootc from host storage \(($host)\)"
+            return
+        }
+        print $"Host localhost/bootc does not match booted ($booted) \(got '($host)'\); copying"
+    }
+    bootc image copy-to-storage
+}
+
 # Parse the kernel commandline into a list.
 # This is not a proper parser, but good enough
 # for what we need here.

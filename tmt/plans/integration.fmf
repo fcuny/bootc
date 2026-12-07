@@ -250,6 +250,7 @@ execute:
     how: fmf
     test:
       - /tmt/tests/tests/test-39-upgrade-tag
+  extra-try_bind_storage: true
 
 /plan-40-install-karg-delete:
   summary: Test bootc install --karg-delete
